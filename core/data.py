@@ -9,7 +9,14 @@ TF_DELTA = {"15m": timedelta(minutes=15), "1h": timedelta(hours=1),
             "4h": timedelta(hours=4), "1d": timedelta(days=1)}
 BASE = {"15m": "15m", "1h": "1h", "4h": "1h", "1d": "1d"}
 PERIOD = {"15m": "30d", "1h": "60d", "1d": "1y"}
-TTL = {"15m": 120, "1h": 600, "1d": 3600}
+STEP = {"15m": 900, "1h": 3600, "1d": 86400}   # sham davomiyligi (soniya)
+LAG = 45   # sham yopilgach Yahoo yangilashi uchun kutish (soniya)
+STATS = {"ok": 0, "empty": 0}
+
+
+def _bucket(t: float, interval: str) -> int:
+    """Oxirgi yopilgan sham chegarasi. Kesh faqat YANGI sham yopilganda yangilanadi."""
+    return int((t - LAG) // STEP[interval])
 
 _cache = {}
 _lock = threading.Lock()
@@ -33,15 +40,19 @@ def _raw(pair: str, interval: str) -> pd.DataFrame:
     key = (pair, interval)
     with _lock:
         hit = _cache.get(key)
-        if hit and time.time() - hit[0] < TTL[interval]:
+        if hit and not hit[1].empty and _bucket(hit[0], interval) == _bucket(time.time(), interval):
             return hit[1]
     try:
         df = _download(pair, interval)
     except Exception:
         df = pd.DataFrame()
     with _lock:
-        if df.empty and hit:        # xato bo'lsa eski keshni ishlatamiz
-            return hit[1]
+        if df.empty:
+            STATS["empty"] += 1
+            if hit:                 # xato (429 va h.k.) bo'lsa eski keshni ishlatamiz
+                return hit[1]
+        else:
+            STATS["ok"] += 1
         _cache[key] = (time.time(), df)
     return df
 
