@@ -60,8 +60,10 @@ def _scan_one(job):
 
 def scan_all(tiers):
     jobs = [(p, t) for t in tiers for p in C.PAIRS]
-    with ThreadPoolExecutor(max_workers=8) as ex:
+    with ThreadPoolExecutor(max_workers=4) as ex:
         res = [r for r in ex.map(_scan_one, jobs) if r]
+    log.info("Skan: ishlar=%s, signal=%s, yuklash ok=%s, bo'sh/xato=%s",
+             len(jobs), len(res), data.STATS["ok"], data.STATS["empty"])
     return res
 
 
