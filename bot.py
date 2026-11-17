@@ -1,13 +1,17 @@
 """Forex AMD Signal Bot — Major + Minor juftliklar, rasmli signal kartochkalari."""
 import asyncio
 import io
+import json
 import logging
+import os
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import pandas as pd
-from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import BotCommand, InlineKeyboardButton, InlineKeyboardMarkup, Update, WebAppInfo
 from telegram.constants import ParseMode
 from telegram.error import Forbidden
 from telegram.ext import Application, CallbackQueryHandler, CommandHandler, ContextTypes
@@ -24,8 +28,27 @@ HTML = ParseMode.HTML
 
 # ======================= Health server (Render / UptimeRobot) =======================
 class _H(BaseHTTPRequestHandler):
+    def _send(self, code=200, body=b"OK", ctype="text/plain; charset=utf-8"):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
-        self.send_response(200); self.end_headers(); self.wfile.write(b"OK")
+        u = urlparse(self.path)
+        if u.path == "/app":
+            with open(os.path.join(os.path.dirname(__file__), "webapp", "index.html"), "rb") as f:
+                return self._send(200, f.read(), "text/html; charset=utf-8")
+        if u.path == "/api/candles":
+            q = parse_qs(u.query)
+            pair, tf = (q.get("p") or [""])[0], (q.get("tf") or [""])[0]
+            if pair not in C.PAIRS or tf not in C.TIERS:
+                return self._send(400, b'{"c":[]}', "application/json")
+            df = data.live(pair, tf)
+            rows = [[int(t.timestamp()), r.open, r.high, r.low, r.close] for t, r in df.iterrows()]
+            return self._send(200, json.dumps({"c": rows}).encode(), "application/json")
+        self._send()                                        # "/" — health / self-ping
 
     def do_HEAD(self):
         self.send_response(200); self.end_headers()
@@ -35,7 +58,7 @@ class _H(BaseHTTPRequestHandler):
 
 
 def start_health():
-    srv = HTTPServer(("0.0.0.0", C.PORT), _H)
+    srv = ThreadingHTTPServer(("0.0.0.0", C.PORT), _H)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     log.info("Health server :%s", C.PORT)
 
@@ -60,7 +83,7 @@ def _scan_one(job):
 
 def scan_all(tiers):
     jobs = [(p, t) for t in tiers for p in C.PAIRS]
-    with ThreadPoolExecutor(max_workers=4) as ex:
+    with ThreadPoolExecutor(max_workers=8) as ex:
         res = [r for r in ex.map(_scan_one, jobs) if r]
     log.info("Skan: ishlar=%s, signal=%s, yuklash ok=%s, bo'sh/xato=%s",
              len(jobs), len(res), data.STATS["ok"], data.STATS["empty"])
@@ -95,6 +118,19 @@ def caption(sig: amd.Signal) -> str:
             f"⭐ Sifat: <b>{sig.grade}</b> ({sig.score}/100)\n"
             f"🧩 {confluence(sig)}\n"
             f"🧭 AMD: Accumulation → Manipulation → Distribution")
+
+
+def chart_kb(cid, sig):
+    if not C.WEBAPP_URL:
+        return None
+    d = amd.decimals(sig.pair)
+    q = urlencode(dict(p=sig.pair, tf=sig.tier, s=sig.side, e=f"{sig.entry:.{d}f}", sl=f"{sig.sl:.{d}f}",
+                       tp=",".join(f"{v:.{d}f}" for v in sig.tps), t=int(sig.time.timestamp())))
+    url = f"{C.WEBAPP_URL}/app?{q}"
+    # web_app tugmasi faqat shaxsiy chatda ishlaydi; kanal/guruhda oddiy havola
+    btn = (InlineKeyboardButton("📊 Jonli grafik", web_app=WebAppInfo(url=url))
+           if isinstance(cid, int) and cid > 0 else InlineKeyboardButton("📊 Jonli grafik", url=url))
+    return InlineKeyboardMarkup([[btn]])
 
 
 def main_kb(cid):
@@ -135,6 +171,28 @@ async def cmd_stats(update: Update, ctx):
     await update.message.reply_text(stats_text(), parse_mode=HTML)
 
 
+def _lag_text():
+    import yfinance as yf
+    out = ["⏱ <b>Yahoo kechikish testi</b>", "━━━━━━━━━━━━━━"]
+    for pair in ("EURUSD", "GBPUSD", "USDJPY"):
+        try:
+            df = yf.Ticker(f"{pair}=X").history(period="1d", interval="1m", auto_adjust=False)
+            if df is None or df.empty:
+                out.append(f"{pair}: ma'lumot yo'q (bozor yopiq yoki xato)")
+                continue
+            idx = df.index.tz_convert("UTC") if df.index.tz else df.index.tz_localize("UTC")
+            lag = (pd.Timestamp.now(tz="UTC") - idx[-1]).total_seconds()
+            out.append(f"{pair}: oxirgi 1m sham {idx[-1]:%H:%M} UTC · kechikish <b>{lag / 60:.1f} daqiqa</b>")
+        except Exception as e:
+            out.append(f"{pair}: xato {e}")
+    out.append("\n<i>1-2 daqiqagacha — qolaversin. 5+ daqiqa bo'lsa — OANDA ga o'tamiz. Dushanba–juma kunlari sinang.</i>")
+    return "\n".join(out)
+
+
+async def cmd_lag(update: Update, ctx):
+    await update.message.reply_text(await asyncio.to_thread(_lag_text), parse_mode=HTML)
+
+
 async def cmd_scan(update: Update, ctx):
     await do_scan(update.effective_chat.id, ctx)
 
@@ -163,7 +221,8 @@ async def do_scan(cid, ctx):
     await msg.edit_text(f"✅ {len(found)} ta setup topildi:")
     for sig, df in found:
         png = await asyncio.to_thread(chart.render, sig, df)
-        await ctx.bot.send_photo(cid, io.BytesIO(png), caption=caption(sig), parse_mode=HTML)
+        await ctx.bot.send_photo(cid, io.BytesIO(png), caption=caption(sig), parse_mode=HTML,
+                                 reply_markup=chart_kb(cid, sig))
 
 
 async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -196,7 +255,21 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 
 # ============================== Avto-skaner ==============================
+_scan_busy = False
+
+
 async def scan_job(ctx: ContextTypes.DEFAULT_TYPE):
+    global _scan_busy
+    if _scan_busy:                                          # ustma-ust skanerlar bo'lmasin
+        return
+    _scan_busy = True
+    try:
+        await _scan_job_body(ctx)
+    finally:
+        _scan_busy = False
+
+
+async def _scan_job_body(ctx: ContextTypes.DEFAULT_TYPE):
     try:
         found = await asyncio.to_thread(scan_all, list(C.TIERS))
         chats = store.active_chats()
@@ -210,7 +283,8 @@ async def scan_job(ctx: ContextTypes.DEFAULT_TYPE):
                 targets.append(C.CHANNEL_ID)
             for cid in targets:
                 try:
-                    await ctx.bot.send_photo(cid, io.BytesIO(png), caption=caption(sig), parse_mode=HTML)
+                    await ctx.bot.send_photo(cid, io.BytesIO(png), caption=caption(sig), parse_mode=HTML,
+                                 reply_markup=chart_kb(cid, sig))
                 except Forbidden:
                     if isinstance(cid, int):
                         store.set_chat(cid, on=False)
@@ -246,8 +320,12 @@ def main():
     app.add_handler(CommandHandler("start", cmd_start))
     app.add_handler(CommandHandler("scan", cmd_scan))
     app.add_handler(CommandHandler("stats", cmd_stats))
+    app.add_handler(CommandHandler("lag", cmd_lag))
     app.add_handler(CallbackQueryHandler(on_button))
-    app.job_queue.run_repeating(scan_job, interval=C.SCAN_INTERVAL, first=15)
+    # Har 15 daqiqalik sham yopilishi bilan skan: +3s, +20s, +45s (Yahoo shamni kech chiqarsa qayta uriniladi)
+    for extra in (3, 20, 45):
+        app.job_queue.run_repeating(scan_job, interval=900, first=900 - (time.time() % 900) + extra)
+    app.job_queue.run_repeating(scan_job, interval=C.SCAN_INTERVAL, first=15)   # zaxira skaner
     log.info("Bot ishga tushdi")
     app.run_polling(drop_pending_updates=True)
 

@@ -31,3 +31,8 @@ Faqat Major + Minor juftliklar (28 ta). AMD strategiyasi, rasmli signal kartochk
 
 ## Sozlash: `config.py`
 RANGE_ATR_MAX, DISP_BODY_ATR, TP_R, MIN_SCORE va boshqalar.
+
+## Tezlik
+- Skan har 15m/1h/4h sham yopilgan zahoti (+3s, +20s, +45s) va zaxira sifatida har `SCAN_INTERVAL` (60s) da ishlaydi.
+- Kesh yangi sham kelgach darhol yangilanadi (eski 45s kutish olib tashlandi).
+- Jonli grafik: `/app`, narx 10s da yangilanadi.

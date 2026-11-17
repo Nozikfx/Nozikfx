@@ -4,7 +4,7 @@ BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
 CHANNEL_ID = os.getenv("CHANNEL_ID", "")          # ixtiyoriy: kanalga ham yuborish (@kanal yoki -100...)
 PORT = int(os.getenv("PORT", "10000"))
 DATA_DIR = os.getenv("DATA_DIR", "data")
-SCAN_INTERVAL = int(os.getenv("SCAN_INTERVAL", "180"))   # soniya
+SCAN_INTERVAL = int(os.getenv("SCAN_INTERVAL", "60"))   # soniya
 MIN_SCORE = int(os.getenv("MIN_SCORE", "65"))            # signal sifati chegarasi (0-100)
 
 # ---- Faqat valyuta juftliklari: Major + Minor (cross) ----
@@ -36,3 +36,6 @@ MAX_GAP = 4             # Manipulation va Distribution orasidagi maksimal shamla
 MAX_AGE = 2             # Signal "yangi" hisoblanishi uchun (oxirgi N sham)
 TP_R = (1.5, 2.5, 4.0)  # Take-profit lar R (risk) ko'paytmasida
 SL_BUFFER_ATR = 0.15
+
+# ---- Jonli grafik (Mini App) ----
+WEBAPP_URL = (os.getenv("WEBAPP_URL") or os.getenv("RENDER_EXTERNAL_URL", "")).rstrip("/")   # https://...onrender.com
