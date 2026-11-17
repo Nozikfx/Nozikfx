@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="uz"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Jonli grafik</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js"></script>
+<style>
+html,body{margin:0;height:100%;background:#0f1115;color:#e6e8ee;font:14px -apple-system,Segoe UI,Roboto,sans-serif}
+#top{padding:10px 12px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #20242d}
+#top b{font-size:16px}#st{font-size:13px}
+#chart{height:calc(100% - 46px)}
+.buy{color:#2ecc71}.sell{color:#ff5c5c}
+</style></head><body>
+<div id="top"><div><b id="ttl">…</b> <span id="sd"></span></div><div id="st">yuklanmoqda…</div></div>
+<div id="chart"></div>
+<script>
+const tg=window.Telegram&&Telegram.WebApp; if(tg){tg.ready();tg.expand();}
+const q=new URLSearchParams(location.search);
+const pair=q.get('p')||'',tf=q.get('tf')||'15m',side=q.get('s')||'BUY';
+const entry=+q.get('e'),sl=+q.get('sl'),tps=(q.get('tp')||'').split(',').map(Number),t0=+q.get('t')||0;
+const buy=side==='BUY',jpy=pair.endsWith('JPY'),dec=jpy?3:5,pip=jpy?0.01:0.0001;
+document.getElementById('ttl').textContent=pair.slice(0,3)+'/'+pair.slice(3)+' · '+tf;
+const sd=document.getElementById('sd');sd.textContent=side;sd.className=buy?'buy':'sell';
+const chart=LightweightCharts.createChart(document.getElementById('chart'),{
+ layout:{background:{color:'#0f1115'},textColor:'#9aa3b2'},
+ grid:{vertLines:{color:'#171a21'},horzLines:{color:'#171a21'}},
+ timeScale:{timeVisible:true,secondsVisible:false,borderColor:'#20242d'},
+ rightPriceScale:{borderColor:'#20242d'},autoSize:true});
+const ser=chart.addCandlestickSeries({upColor:'#2ecc71',downColor:'#ff5c5c',
+ borderVisible:false,wickUpColor:'#2ecc71',wickDownColor:'#ff5c5c',
+ priceFormat:{type:'price',precision:dec,minMove:Math.pow(10,-dec)}});
+const lines={};
+function line(k,price,color,title){
+ if(lines[k])ser.removePriceLine(lines[k]);
+ lines[k]=ser.createPriceLine({price,color,lineWidth:2,lineStyle:k==='e'?0:2,axisLabelVisible:true,title});
+}
+function draw(h){
+ line('e',entry,'#4da3ff','Entry');
+ line('sl',sl,'#ff5c5c',h.sl?'SL ❌':'SL');
+ tps.forEach((v,i)=>line('tp'+i,v,'#2ecc71','TP'+(i+1)+(h.tp>i?' ✅':'')));
+}
+function hits(c){ // store.evaluate bilan bir xil mantiq
+ const h={tp:0,sl:false};
+ for(const b of c){ if(b[0]<=t0)continue;
+  if(buy?b[3]<=sl:b[2]>=sl){h.sl=true;break;}
+  for(let k=h.tp;k<tps.length;k++) if(buy?b[2]>=tps[k]:b[3]<=tps[k]) h.tp=k+1;
+  if(h.tp===tps.length)break;}
+ return h;
+}
+let last=0,first=true;
+async function load(){
+ try{
+  const r=await fetch('/api/candles?p='+pair+'&tf='+tf,{cache:'no-store'});
+  const j=await r.json(); const c=j.c||[]; if(!c.length)throw 0;
+  const bars=c.map(b=>({time:b[0],open:b[1],high:b[2],low:b[3],close:b[4]}));
+  if(first){ser.setData(bars);first=false;chart.timeScale().fitContent();}
+  else bars.filter(b=>b.time>=last).forEach(b=>ser.update(b));
+  last=bars[bars.length-1].time;
+  const h=hits(c);draw(h);
+  if(t0)ser.setMarkers([{time:Math.floor(t0/({'15m':900,'1h':3600,'4h':14400}[tf]||900))*({'15m':900,'1h':3600,'4h':14400}[tf]||900),
+   position:buy?'belowBar':'aboveBar',color:'#4da3ff',shape:buy?'arrowUp':'arrowDown',text:side}]);
+  const px=bars[bars.length-1].close,pl=((buy?px-entry:entry-px)/pip);
+  const s=h.sl?'❌ SL':h.tp?('✅ TP'+h.tp):'Ochiq';
+  document.getElementById('st').innerHTML=s+' · '+px.toFixed(dec)+' · <span class="'+(pl>=0?'buy':'sell')+'">'+(pl>=0?'+':'')+pl.toFixed(1)+' pip</span>';
+ }catch(e){document.getElementById('st').textContent='ulanishda xato…';}
+}
+load();setInterval(load,10000);
+</script></body></html>
