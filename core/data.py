@@ -10,13 +10,30 @@ TF_DELTA = {"15m": timedelta(minutes=15), "1h": timedelta(hours=1),
 BASE = {"15m": "15m", "1h": "1h", "4h": "1h", "1d": "1d"}
 PERIOD = {"15m": "30d", "1h": "60d", "1d": "1y"}
 STEP = {"15m": 900, "1h": 3600, "1d": 86400}   # sham davomiyligi (soniya)
-LAG = 45   # sham yopilgach Yahoo yangilashi uchun kutish (soniya)
+RETRY = 20        # kutilgan sham hali kelmagan bo'lsa, qayta so'rash oralig'i (soniya)
 STATS = {"ok": 0, "empty": 0}
 
 
-def _bucket(t: float, interval: str) -> int:
-    """Oxirgi yopilgan sham chegarasi. Kesh faqat YANGI sham yopilganda yangilanadi."""
-    return int((t - LAG) // STEP[interval])
+def _expected_open(interval: str) -> int:
+    """Hozir yopilgan oxirgi shamning ochilish vaqti (unix)."""
+    st = STEP[interval]
+    return int(time.time() // st) * st - st
+
+
+def _fresh(hit, interval: str) -> bool:
+    """Keshdagi ma'lumot yangimi? Yangi sham yopilgach birinchi so'rovdayoq yangilanadi."""
+    if not hit or hit[1].empty:
+        return False
+    age = time.time() - hit[0]
+    if interval == "1d":
+        return age < 600
+    opens = [int(t.timestamp()) for t in hit[1].index[-3:]]
+    if _expected_open(interval) in opens:
+        return True                                   # kutilgan sham bor — kesh to'g'ri
+    if time.time() - opens[-1] > 3 * STEP[interval]:
+        return age < 300                              # bozor yopiq — tez-tez so'ramaymiz
+    return age < RETRY                                # sham hali kelmadi — tez qayta urinamiz
+
 
 _cache = {}
 _lock = threading.Lock()
@@ -40,7 +57,7 @@ def _raw(pair: str, interval: str) -> pd.DataFrame:
     key = (pair, interval)
     with _lock:
         hit = _cache.get(key)
-        if hit and not hit[1].empty and _bucket(hit[0], interval) == _bucket(time.time(), interval):
+        if _fresh(hit, interval):
             return hit[1]
     try:
         df = _download(pair, interval)
@@ -75,3 +92,29 @@ def get(pair: str, tf: str) -> pd.DataFrame:
         raw = raw.resample("4h").agg({"open": "first", "high": "max",
                                       "low": "min", "close": "last"}).dropna()
     return _drop_unclosed(raw, tf)
+
+
+# ---------------- Jonli grafik uchun (yopilmagan shamni ham beradi) ----------------
+LIVE_TTL = 10
+_live = {}
+
+
+def live(pair: str, tf: str, n: int = 300) -> pd.DataFrame:
+    key = (pair, tf)
+    with _lock:
+        hit = _live.get(key)
+        if hit and time.time() - hit[0] < LIVE_TTL:
+            return hit[1]
+    try:
+        df = _download(pair, BASE[tf])
+        if tf == "4h" and not df.empty:
+            df = df.resample("4h").agg({"open": "first", "high": "max",
+                                        "low": "min", "close": "last"}).dropna()
+        df = df.tail(n)
+    except Exception:
+        df = pd.DataFrame()
+    with _lock:
+        if df.empty and hit:
+            return hit[1]
+        _live[key] = (time.time(), df)
+    return df
