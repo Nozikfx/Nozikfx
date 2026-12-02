@@ -137,18 +137,35 @@ def _find_url(obj):
     return None
 
 
+_ap_lock = threading.Lock()
+
+
 def access_point(force: bool = False) -> str:
+    """Discovery BITTA oqim orqali, 6 soat keshlanadi. 429 bo'lsa cooldown davomida so'rov yuborilmaydi."""
     if C.EXN_ACCESS_POINT:
         return C.EXN_ACCESS_POINT
-    if not force and _state["ap"] and time.time() - _state["ap_ts"] < AP_TTL:
+    with _ap_lock:                      # parallel skan oqimlari discovery'ni bir vaqtda urmasin
+        fresh = _state["ap"] and time.time() - _state["ap_ts"] < AP_TTL
+        if fresh and (not force or time.time() - _state["ap_ts"] < 120):
+            return _state["ap"]
+        wait = _state.get("ap_block", 0) - time.time()
+        if wait > 0:
+            if _state["ap"]:
+                return _state["ap"]     # eski manzil bilan davom etamiz
+            raise ExnessError(f"Discovery cooldown ({wait:.0f}s): AUTH_RATE_LIMIT", 429)
+        try:
+            resp = _get(C.EXN_DISCOVERY_BASE_URL, "/v1/trading/access-point", {"account_id": C.EXN_ACCOUNT_ID})
+        except ExnessError as e:
+            if e.status == 429:
+                _state["ap_block"] = time.time() + 90
+            raise
+        url = _find_url(resp)
+        if not url:
+            raise ExnessError(f"Access Point javobda topilmadi: {json.dumps(resp)[:300]}")
+        url = url if url.startswith("http") else "https://" + url
+        _state["ap"], _state["ap_ts"] = url.rstrip("/"), time.time()
+        log.info("Exness Access Point: %s (shuni EXN_ACCESS_POINT ga qo'ysangiz discovery kerak bo'lmaydi)", _state["ap"])
         return _state["ap"]
-    resp = _get(C.EXN_DISCOVERY_BASE_URL, "/v1/trading/access-point", {"account_id": C.EXN_ACCOUNT_ID})
-    url = _find_url(resp)
-    if not url:
-        raise ExnessError(f"Access Point javobda topilmadi: {json.dumps(resp)[:300]}")
-    url = url if url.startswith("http") else "https://" + url
-    _state["ap"], _state["ap_ts"] = url.rstrip("/"), time.time()
-    return _state["ap"]
 
 
 def _api(path, params=None):
@@ -156,7 +173,7 @@ def _api(path, params=None):
     try:
         return _get(access_point(), path, params)
     except ExnessError as e:
-        if (e.status in (None, 404, 502, 503)) and not C.EXN_ACCESS_POINT:
+        if (e.status in (None, 502, 503)) and not C.EXN_ACCESS_POINT:
             return _get(access_point(force=True), path, params)
         raise
 
