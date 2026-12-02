@@ -37,6 +37,9 @@ class Signal:
     liq_level: float = None
     zone: str = ""               # "Discount" / "Premium"
     zone_pct: float = 0.5
+    entry_type: str = "LIMIT"     # "LIMIT" (retrace kutiladi) / "MARKET"
+    tp_src: list = field(default_factory=list)   # har TP manbasi: "Range High", "PDH", "R" ...
+    market_px: float = 0.0       # displacement yopilish narxi (limit entry bilan solishtirish uchun)
 
     @property
     def key(self):
@@ -85,6 +88,45 @@ def session_of(ts: pd.Timestamp):
     return "Off-hours", 0
 
 
+def build_targets(ltf, tier, i, side, entry, risk, ar, rh, rl):
+    """TP larni tuzilma bo'yicha tanlaydi: diapazon narigi chegarasi, qarama-qarshi likvidlik (PDH/PDL,
+    Asian, PWH/PWL). Yetmasa — C.TP_R bilan to'ldiradi. Qaytaradi (tps, manbalar)."""
+    buy = side == "BUY"
+    cands = []
+    far = rh if buy else rl                                   # diapazonning narigi chegarasi
+    cands.append((far, "Range High" if buy else "Range Low"))
+    opp = "SELL" if buy else "BUY"                            # qarama-qarshi tomon likvidligi
+    for name, lvl in liquidity(ltf, tier, i, opp, ar):
+        cands.append((lvl, name))
+    good = []
+    for px, name in cands:
+        dist = (px - entry) if buy else (entry - px)
+        if dist >= C.MIN_TP1_R * risk:
+            good.append((dist, px, name))
+    good.sort()
+    tps, src, last = [], [], 0.0
+    for dist, px, name in good:
+        if dist - last < 0.4 * risk:                          # bir-biriga juda yaqin TP larni birlashtiramiz
+            continue
+        tps.append(px); src.append(name); last = dist
+        if len(tps) == 3:
+            break
+    for r in C.TP_R:                                          # yetishmaganini R bilan to'ldiramiz
+        if len(tps) == 3:
+            break
+        if r * risk > last + 0.4 * risk:
+            tps.append(entry + (r * risk if buy else -r * risk)); src.append(f"{r:g}R"); last = r * risk
+    while len(tps) < 3:                                       # hali ham yetmasa — oxirgisidan keyin +1R qadam
+        last += risk
+        tps.append(entry + (last if buy else -last)); src.append(f"{last / risk:.1f}R")
+    return tps, src
+
+
+def session_ok(tier, ts):
+    """15m/1h faqat London + NY soatlarida (UTC). 4h — cheklovsiz."""
+    return tier == "4h" or C.SESSION_START <= ts.hour < C.SESSION_END
+
+
 def find_fvg(h, l, side, ar, i, j, last):
     """Displacement oyoqchasidagi Fair Value Gap (3 shamli imbalans). (k-1, quyi, yuqori) yoki None."""
     best = None
@@ -96,7 +138,7 @@ def find_fvg(h, l, side, ar, i, j, last):
         else:
             lo_, hi_ = h[k + 1], l[k - 1]
         gap = hi_ - lo_
-        if gap >= 0.1 * ar and (best is None or gap > best[3]):
+        if gap >= C.FVG_MIN_ATR * ar and (best is None or gap > best[3]):
             best = (k - 1, float(lo_), float(hi_), gap)
     return best[:3] if best else None
 
@@ -207,13 +249,44 @@ def detect(pair: str, tier: str, ltf: pd.DataFrame, htf: pd.DataFrame):
             if trend == -want:
                 continue
 
-            entry = float(c[j])
-            buf = C.SL_BUFFER_ATR * ar
-            sl = float(extreme - buf) if side == "BUY" else float(extreme + buf)
-            risk = abs(entry - sl)
-            if not (0.5 * ar <= risk <= 4.5 * ar):
+            if not session_ok(tier, ltf.index[j]):                 # past likvidlik soatlari — rad
                 continue
-            tps = [entry + (r * risk if side == "BUY" else -r * risk) for r in C.TP_R]
+
+            # --- Kirish: LIMIT (retrace kutiladi) yoki MARKET ---
+            buy = side == "BUY"
+            mkt = float(c[j])
+            if C.ENTRY_RETRACE > 0:
+                entry = mkt - C.ENTRY_RETRACE * (mkt - l[j]) if buy else mkt + C.ENTRY_RETRACE * (h[j] - mkt)
+                etype = "LIMIT"
+            else:
+                entry, etype = mkt, "MARKET"
+            entry = float(entry)
+            buf = C.SL_BUFFER_ATR * ar
+            sl = float(extreme - buf) if buy else float(extreme + buf)
+            risk = abs(entry - sl)
+            if not (0.4 * ar <= risk <= 4.5 * ar):
+                continue
+            spread = C.SPREAD_PIPS.get(pair, C.SPREAD_PIPS_DEFAULT)
+            if risk / pip_size(pair) < C.RISK_SPREAD_MULT * spread:   # SL spredga juda yaqin
+                continue
+            tps, tp_src = build_targets(ltf, tier, i, side, entry, risk, ar, rh, rl)
+            if abs(tps[0] - entry) / risk < C.MIN_RR:
+                continue
+
+            # --- Yangilik tekshiruvi: displacement dan keyingi shamlar signalni allaqachon eskirtirganmi? ---
+            stale = False
+            for m in range(j + 1, last + 1):
+                if etype == "LIMIT":
+                    if (l[m] <= entry) if buy else (h[m] >= entry):      # limit allaqachon to'lgan bo'lardi
+                        stale = True
+                    if (h[m] >= tps[0]) if buy else (l[m] <= tps[0]):    # harakat allaqachon o'tib ketgan
+                        stale = True
+                else:
+                    stale = stale or abs(c[m] - entry) > 0.3 * ar
+                if (l[m] <= sl) if buy else (h[m] >= sl):
+                    stale = True
+            if stale:
+                continue
 
             # --- Konfluens: FVG, likvidlik, Premium/Discount ---
             fvg = find_fvg(h, l, side, ar, i, j, last)
@@ -260,5 +333,6 @@ def detect(pair: str, tier: str, ltf: pd.DataFrame, htf: pd.DataFrame):
             grade = "A+" if score >= 85 else "A" if score >= 75 else "B"
             return Signal(pair, tier, side, entry, sl, tps, score, grade, ltf.index[j],
                           float(rh), float(rl), s, i, j, float(extreme), trend, sess, notes,
-                          fvg, [n for n, _ in swept], (swept[0][1] if swept else None), zone, zpct)
+                          fvg, [n for n, _ in swept], (swept[0][1] if swept else None), zone, zpct,
+                          etype, tp_src, mkt)
     return None

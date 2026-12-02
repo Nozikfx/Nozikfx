@@ -1,12 +1,18 @@
 """Signal kartochkasi: chiroyli qora-ko'k mavzudagi rasm (matplotlib)."""
 import io
+import threading
 
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle, FancyBboxPatch
 
+import pandas as pd
+
+import config as C
 from core.amd import Signal, decimals, pip_size
+
+_RENDER_LOCK = threading.Lock()   # matplotlib pyplot oqim-xavfsiz emas
 
 BG, PANEL, GRID = "#0a0f1e", "#111a30", "#1b2744"
 TXT, MUTED = "#e8edf8", "#7d8bad"
@@ -20,6 +26,11 @@ def _box(ax, x, y, w, h, fc=PANEL, ec=GRID, r=0.02):
 
 
 def render(sig: Signal, df, last_n: int = 78) -> bytes:
+    with _RENDER_LOCK:
+        return _render(sig, df, last_n)
+
+
+def _render(sig: Signal, df, last_n: int = 78) -> bytes:
     dec = decimals(sig.pair)
     f = lambda v: f"{v:.{dec}f}"
     pip = pip_size(sig.pair)
@@ -37,7 +48,7 @@ def render(sig: Signal, df, last_n: int = 78) -> bytes:
     # ---------- Sarlavha ----------
     hd = fig.add_axes([0, 0.9, 1, 0.1]); hd.axis("off"); hd.set_xlim(0, 1); hd.set_ylim(0, 1)
     hd.text(0.05, 0.56, f"{sig.pair[:3]}/{sig.pair[3:]}", color=TXT, fontsize=30, fontweight="bold", va="center")
-    hd.text(0.05, 0.16, f"AMD Strategy  •  {sig.tier}  •  {sig.time.strftime('%d %b %Y  %H:%M')} UTC",
+    hd.text(0.05, 0.16, f"AMD Strategy  •  {sig.tier}  •  {(sig.time + pd.Timedelta(minutes=C.TF_MINUTES[sig.tier])).strftime('%d %b %Y  %H:%M')} UTC",
             color=MUTED, fontsize=11, va="center")
     _box(hd, 0.70, 0.22, 0.25, 0.56, fc=col, ec=col, r=0.12)
     hd.text(0.825, 0.50, ("▲ BUY" if buy else "▼ SELL"), color="#06101f", fontsize=22,
@@ -107,7 +118,8 @@ def render(sig: Signal, df, last_n: int = 78) -> bytes:
                            fc=UP, alpha=0.10, ec="none", zorder=1))
     ax.hlines(sig.entry, x0, x1, color=TXT, lw=1.3, ls="--", zorder=5)
     ax.hlines(sig.sl, x0, x1, color=DN, lw=1.5, zorder=5)
-    labels = [("ENTRY", sig.entry, TXT), ("SL", sig.sl, DN)] + \
+    ename = "LIMIT" if sig.entry_type == "LIMIT" else "ENTRY"
+    labels = [(ename, sig.entry, TXT), ("SL", sig.sl, DN)] + \
              [(f"TP{i + 1}", v, UP) for i, v in enumerate(sig.tps)]
     for name, v, cc in labels:
         if name.startswith("TP"):
@@ -124,7 +136,7 @@ def render(sig: Signal, df, last_n: int = 78) -> bytes:
     # ---------- Pastki panel ----------
     pn = fig.add_axes([0, 0, 1, 0.295]); pn.axis("off"); pn.set_xlim(0, 1); pn.set_ylim(0, 1)
     risk_p = abs(sig.entry - sig.sl) / pip
-    cells = [("ENTRY", f(sig.entry), TXT, ""), ("STOP LOSS", f(sig.sl), DN, f"-{risk_p:.1f} pips")]
+    cells = [(("LIMIT ENTRY" if sig.entry_type == "LIMIT" else "ENTRY"), f(sig.entry), TXT, ""), ("STOP LOSS", f(sig.sl), DN, f"-{risk_p:.1f} pips")]
     cells += [(f"TP{i + 1}", f(v), UP, f"+{abs(v - sig.entry) / pip:.1f} pips") for i, v in enumerate(sig.tps)]
     w, gap, x = 0.172, 0.0125, 0.04
     for t, v, cc, sub in cells:
