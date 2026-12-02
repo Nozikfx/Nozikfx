@@ -16,9 +16,7 @@ Faqat Major + Minor juftliklar (28 ta). AMD strategiyasi, rasmli signal kartochk
   * `EXN_ACCESS_POINT` = (ixtiyoriy) Access Point manzili ma'lum bo'lsa, discovery o'tkazib yuboriladi
   * `EXN_SYMBOL_SUFFIX` = (ixtiyoriy) hisobda nomlar `EURUSDm` kabi bo'lsa `m`
   * `ADMIN_IDS` = (ixtiyoriy) /diag ga ruxsat berilgan Telegram ID lar, vergul bilan
-  * `OANDA_TOKEN` = OANDA Personal Access Token (Manage API Access'dan)
-  * `OANDA_ENV` = `practice` (demo, standart) yoki `live`. Token qaysi hisobdan olingan bo'lsa shuni qo'ying
-  * `OANDA_FALLBACK` = `1` (standart): OANDA xato bersa yfinance ga o'tadi, `0` — o'tmaydi
+  * `EXN_MAX_RPM` = (ixtiyoriy) daqiqasiga maksimal so'rov, standart 40 (429 chiqsa 25–30 qiling)
   * `CHANNEL_ID` = (ixtiyoriy) kanal, masalan `@kanal_nomi` — bot kanalga admin bo'lishi kerak
   * `MIN_SCORE` = (ixtiyoriy) standart 65
   * `ENTRY_RETRACE` = (ixtiyoriy) 0.5 = limit kirish, 0 = bozor narxida (eski usul)
@@ -31,22 +29,17 @@ Har signal ostida **📈 Jonli grafik** tugmasi chiqadi: shamli grafik, Entry/SL
 holat (kutilmoqda / ochiq / TP olindi / yopildi) ko'rinib turadi.
 - Shaxsiy chatda Mini App sifatida ochiladi, guruh/kanalda oddiy havola sifatida (Telegram cheklovi).
 - Manzil Render'dan avtomatik olinadi (`RENDER_EXTERNAL_URL`). Boshqa joyda `PUBLIC_URL=https://...` qo'ying (faqat https).
-- Shamlar Exness'dan (yo'q bo'lsa yfinance), hosil bo'layotgan sham bilan; `LIVE_TTL` (standart 12 s) kesh muddati.
+- Shamlar Exness'dan, hosil bo'layotgan sham bilan; `LIVE_TTL` (standart 12 s) kesh muddati.
 - Grafik kutubxonasi (lightweight-charts) CDN dan yuklanadi.
 
 ## Exness API (asosiy manba)
 1. Personal Area → API → New API key: **faqat Trading → Read-only**, Allowed IPs bo'sh.
 2. Yashirin kalit faqat bir marta ko'rsatiladi — Render Environment ga qo'ying.
 3. Deploy dan keyin botda **/diag** yuboring: u kalit, Access Point, instrument nomlari va EURUSD shamlarini tekshiradi
-   va xatoning aniq sababini ko'rsatadi. Hammasi ✅ bo'lsa log da "Ma'lumot manbai: Exness API → yfinance (zaxira)" chiqadi.
-4. Exness xato bersa bot avtomatik yfinance ga o'tadi (log da "Exness ok/xato" hisobi bor).
+   va xatoning aniq sababini ko'rsatadi. Hammasi ✅ bo'lsa log da "Ma'lumot manbai: Exness API" chiqadi.
+4. Limit (429) bo'lsa bot pauza qiladi va eski keshdan foydalanadi. Birinchi ishga tushishda tarix yuklanishi 4–5 daqiqa oladi, keyin faqat yangi shamlar so'raladi.
+5. Render bepul tarifida uxlamasligi uchun UptimeRobot/cron-job.org dan URL ni har 5 daqiqada ping qiling.
 
-## OANDA sozlash (ixtiyoriy)
-1. oanda.com da **demo (fxTrade Practice)** hisob oching va kiring.
-2. My Account → My Services → **Manage API Access** → Generate. Tokenni nusxalang (qayta ko'rsatilmaydi).
-3. Render'da `OANDA_TOKEN` ga qo'ying (`OANDA_ENV=practice`). Kod `api-fxpractice.oanda.com` ga ulanadi.
-4. Loglarda "Ma'lumot manbai: OANDA (practice)" chiqishi kerak. `401` chiqsa — token yoki OANDA_ENV noto'g'ri.
-Token yo'q bo'lsa bot avvalgidek yfinance bilan ishlaydi.
 
 ## Neon sozlash
 1. neon.tech da loyiha oching → Connection string ni nusxalang (`postgresql://...?sslmode=require`).

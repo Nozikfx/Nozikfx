@@ -8,7 +8,7 @@ LIVE_TTL = int(os.getenv("LIVE_TTL", "12"))        # jonli grafik shamlarini kes
 DATA_DIR = os.getenv("DATA_DIR", "data")          # DATABASE_URL yo'q bo'lsa — zaxira fayl saqlash
 DATABASE_URL = os.getenv("DATABASE_URL", "")      # Neon Postgres ulanish manzili (statistika/obunachilar shu yerda)
 SCAN_INTERVAL = int(os.getenv("SCAN_INTERVAL", "180"))   # soniya
-# ---- Ma'lumot manbai: Exness API (asosiy) -> OANDA (ixtiyoriy) -> yfinance (zaxira) ----
+# ---- Ma'lumot manbai: faqat Exness API ----
 EXN_API_KEY = os.getenv("EXN_API_KEY", "").strip()                 # exnsk-... (ommaviy kalit identifikatori)
 EXN_PRIVATE_KEY = os.getenv("EXN_PRIVATE_KEY", "").strip()         # 128 belgili hex yoki PEM (yashirin!)
 EXN_ACCOUNT_ID = os.getenv("EXN_ACCOUNT_ID", "").strip()           # Exness Terminal hisob raqami
@@ -16,12 +16,9 @@ EXN_DISCOVERY_BASE_URL = os.getenv("EXN_DISCOVERY_BASE_URL", "https://api.exness
 EXN_ACCESS_POINT = os.getenv("EXN_ACCESS_POINT", "").strip().rstrip("/")   # ixtiyoriy: Access Point ma'lum bo'lsa
 EXN_SYMBOL_SUFFIX = os.getenv("EXN_SYMBOL_SUFFIX", "")             # ba'zi hisoblarda EURUSDm kabi qo'shimcha
 EXN_PRICE_TYPE = os.getenv("EXN_PRICE_TYPE", "")                   # bo'sh = yuborilmaydi; "both"/"bid"/"ask"
-EXN_MIN_INTERVAL = float(os.getenv("EXN_MIN_INTERVAL", "0.25"))    # so'rovlar orasidagi minimal pauza (soniya)
+EXN_MAX_RPM = int(os.getenv("EXN_MAX_RPM", "40"))   # daqiqasiga maksimal so'rov (429 bo'lsa 25-30 ga tushiring)
+EXN_MIN_INTERVAL = float(os.getenv("EXN_MIN_INTERVAL", "1.0"))    # so'rovlar orasidagi minimal pauza (soniya)
 ADMIN_IDS = {int(x) for x in os.getenv("ADMIN_IDS", "").replace(" ", "").split(",") if x.isdigit()}  # /diag uchun
-# ---- (ixtiyoriy) OANDA v20 ----
-OANDA_TOKEN = os.getenv("OANDA_TOKEN", "")                  # Personal Access Token (Manage API Access)
-OANDA_ENV = os.getenv("OANDA_ENV", "practice")              # "practice" (demo) yoki "live"
-OANDA_FALLBACK = os.getenv("OANDA_FALLBACK", "1") == "1"    # OANDA xato bersa yfinance ga o'tish
 MIN_SCORE = int(os.getenv("MIN_SCORE", "65"))            # signal sifati chegarasi (0-100)
 
 # ---- Faqat valyuta juftliklari: Major + Minor (cross) ----

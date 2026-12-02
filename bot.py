@@ -61,10 +61,9 @@ def scan_all(tiers):
     jobs = [(p, t) for t in tiers for p in C.PAIRS]
     with ThreadPoolExecutor(max_workers=4) as ex:
         res = [r for r in ex.map(_scan_one, jobs) if r]
-    log.info("Skan: ishlar=%s, signal=%s, yuklash ok=%s, bo'sh/xato=%s, OANDA ok/xato=%s/%s, Exness ok/xato=%s/%s, zaxira=%s",
+    log.info("Skan: ishlar=%s, signal=%s, yuklash ok=%s, bo'sh/xato=%s, Exness ok/xato=%s/%s",
              len(jobs), len(res), data.STATS["ok"], data.STATS["empty"],
-             data.STATS["oanda_ok"], data.STATS["oanda_err"], data.STATS["exn_ok"], data.STATS["exn_err"],
-             data.STATS["fallback"])
+             data.STATS["exn_ok"], data.STATS["exn_err"])
     return res
 
 
@@ -343,7 +342,7 @@ def main():
     app.add_handler(CallbackQueryHandler(on_button))
     app.job_queue.run_repeating(scan_job, interval=C.SCAN_INTERVAL, first=15)
     log.info("Bot ishga tushdi")
-    app.run_polling(drop_pending_updates=True)
+    app.run_polling(drop_pending_updates=False)   # uyqudan uyg'onganda buyruqlar yo'qolmasin
 
 
 if __name__ == "__main__":
