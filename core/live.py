@@ -24,11 +24,6 @@ def _fetch(pair: str, tier: str) -> pd.DataFrame:
         except Exception:
             df = pd.DataFrame()
     if df.empty:
-        try:
-            df = data._download_yf(pair, iv)                  # yfinance: hosil bo'layotgan shamni ham beradi
-        except Exception:
-            df = pd.DataFrame()
-    if df.empty:
         return data.get(pair, tier)                           # oxirgi chora: yopilgan shamlar keshi
     if tier == "4h":
         df = df.resample("4h").agg({"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
@@ -41,7 +36,7 @@ def recent(pair: str, tier: str) -> pd.DataFrame:
         lock = _locks.setdefault(key, threading.Lock())
     with lock:
         hit = _cache.get(key)
-        ttl = C.LIVE_TTL if exness.configured() else max(C.LIVE_TTL, 45)   # yfinance'ni ko'p qiynamaymiz
+        ttl = C.LIVE_TTL
         if hit and time.time() - hit[0] < ttl:
             return hit[1]
         df = _fetch(pair, tier)

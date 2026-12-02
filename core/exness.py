@@ -7,6 +7,7 @@ Hisob kalitiga faqat "Trading → Read-only" ruxsati kerak.
 import base64
 import hashlib
 import json
+import os
 import logging
 import threading
 import time
@@ -82,42 +83,72 @@ def signed_headers(method: str, path_with_query: str, body: bytes = b"", idem: s
 
 
 # ---------------- HTTP ----------------
+_req_times = []
+
+
 def _throttle():
+    """Ikki cheklov: so'rovlar orasidagi minimal pauza + siljuvchi 60 soniyalik oyna (EXN_MAX_RPM)."""
+    max_rpm = int(getattr(C, "EXN_MAX_RPM", 40))
     with _lock:
         wait = C.EXN_MIN_INTERVAL - (time.time() - _state["last_req"])
         if wait > 0:
             time.sleep(wait)
-        _state["last_req"] = time.time()
+        now = time.time()
+        while _req_times and now - _req_times[0] > 60:
+            _req_times.pop(0)
+        if len(_req_times) >= max_rpm:
+            time.sleep(max(0.0, 60 - (now - _req_times[0]) + 0.2))
+            now = time.time()
+            while _req_times and now - _req_times[0] > 60:
+                _req_times.pop(0)
+        _req_times.append(now)
+        _state["last_req"] = now
+
+
+def _retry_after(e, body: str) -> float:
+    """429 javobidan kutish vaqti (soniya): Retry-After sarlavhasi yoki tanadagi retry_after (ISO)."""
+    try:
+        return float(e.headers.get("Retry-After"))
+    except Exception:
+        pass
+    try:
+        ra = json.loads(body).get("retry_after")
+        if ra:
+            return max(0.0, (pd.Timestamp(ra).tz_convert("UTC") - pd.Timestamp.now(tz="UTC")).total_seconds())
+    except Exception:
+        pass
+    return 0.0
 
 
 def _get(base: str, path: str, params: dict | None = None):
-    """Imzolangan GET. Imzolangan path so'rov satri bilan AYNAN yuborilganday bo'ladi."""
+    """Imzolangan GET. 429 bo'lsa DARHOL qayta urinmaymiz: global cooldown (kutish eksponensial o'sadi)."""
     qs = urllib.parse.urlencode(params or {}, quote_via=urllib.parse.quote)
     full = path + ("?" + qs if qs else "")
-    for attempt in range(2):
-        _throttle()
-        headers = {**signed_headers("GET", full), "Accept": "application/json", "User-Agent": UA}
-        req = urllib.request.Request(base + full, headers=headers, method="GET")
+    left = _state.get("rl_until", 0) - time.time()
+    if left > 0:
+        raise ExnessError(f"Rate limit cooldown ({left:.0f}s)", 429)
+    _throttle()
+    headers = {**signed_headers("GET", full), "Accept": "application/json", "User-Agent": UA}
+    req = urllib.request.Request(base + full, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            _state["rl_hits"] = 0
+            return json.loads(r.read().decode("utf-8") or "null")
+    except urllib.error.HTTPError as e:
+        body = ""
         try:
-            with urllib.request.urlopen(req, timeout=20) as r:
-                return json.loads(r.read().decode("utf-8") or "null")
-        except urllib.error.HTTPError as e:
-            body = ""
-            try:
-                body = e.read().decode("utf-8", "replace")[:400]
-            except Exception:
-                pass
-            if e.code == 429 and attempt == 0:
-                try:
-                    wait = min(float(e.headers.get("Retry-After", "2")), 10)
-                except Exception:
-                    wait = 2
-                time.sleep(wait)
-                continue
-            raise ExnessError(f"HTTP {e.code} {path}", e.code, body)
-        except urllib.error.URLError as e:
-            raise ExnessError(f"Ulanish xatosi {base}: {e.reason}")
-    raise ExnessError("429: limit")
+            body = e.read().decode("utf-8", "replace")[:400]
+        except Exception:
+            pass
+        if e.code == 429:
+            _state["rl_hits"] = min(_state.get("rl_hits", 0) + 1, 6)
+            wait = max(_retry_after(e, body), 20 * 2 ** (_state["rl_hits"] - 1))   # 20s, 40s, 80s, 120s (maks)
+            wait = min(wait, 120)
+            _state["rl_until"] = time.time() + wait
+            log.warning("Exness 429: %.0f soniya pauza (kod %s)", wait, body[:60])
+        raise ExnessError(f"HTTP {e.code} {path}", e.code, body)
+    except urllib.error.URLError as e:
+        raise ExnessError(f"Ulanish xatosi {base}: {e.reason}")
 
 
 def _find_url(obj):
@@ -233,16 +264,12 @@ def parse_candles(resp) -> pd.DataFrame:
     return df[df["high"] > df["low"]]
 
 
-MAX_CANDLES = int(getattr(C, "EXN_MAX_CANDLES", 500))   # bitta so'rovdagi eng ko'p sham (REQUEST_INVALID_TIME_RANGE bo'lmasligi uchun)
+MAX_CANDLES = int(getattr(C, "EXN_MAX_CANDLES", 500))   # bitta so'rovdagi eng ko'p sham
+_hist = {}                                              # (pair, interval) -> to'plangan DataFrame
 
 
-def candles(pair: str, interval: str, span_minutes: int | None = None) -> pd.DataFrame:
-    """Oxirgi SPAN_DAYS kunlik shamlarni oladi; oraliq MAX_CANDLES shamlik bo'laklarga bo'linadi.
-    span_minutes berilsa — faqat shu oraliq (jonli grafik uchun, hosil bo'layotgan sham ham kiradi)."""
+def _fetch_range(pair: str, interval: str, start: pd.Timestamp, now: pd.Timestamp) -> pd.DataFrame:
     tf_min = TF_MIN[interval]
-    now = pd.Timestamp.now(tz="UTC").floor("min")            # kelajak vaqt YO'Q ("to" <= hozir)
-    start = now - (pd.Timedelta(minutes=span_minutes) if span_minutes else pd.Timedelta(days=SPAN_DAYS[interval]))
-    start = start.floor(f"{tf_min}min") if tf_min < 1440 else start.floor("D")
     chunk = pd.Timedelta(minutes=tf_min * MAX_CANDLES)
     out, cursor = [], start
     while cursor < now and len(out) < 12:
@@ -259,6 +286,32 @@ def candles(pair: str, interval: str, span_minutes: int | None = None) -> pd.Dat
         return pd.DataFrame()
     df = pd.concat(out).sort_index()
     return df[~df.index.duplicated(keep="last")]
+
+
+def candles(pair: str, interval: str, span_minutes: int | None = None) -> pd.DataFrame:
+    """Birinchi marta to'liq tarix (bo'laklab), keyin FAQAT yangi shamlar (inkremental) — so'rovlar ~20x kam.
+    span_minutes berilsa — faqat shu oraliq (jonli grafik uchun)."""
+    tf_min = TF_MIN[interval]
+    now = pd.Timestamp.now(tz="UTC").floor("min")            # kelajak vaqt YO'Q
+    floor = (lambda t: t.floor(f"{tf_min}min")) if tf_min < 1440 else (lambda t: t.floor("D"))
+    if span_minutes:
+        return _fetch_range(pair, interval, floor(now - pd.Timedelta(minutes=span_minutes)), now)
+    key = (pair, interval)
+    keep_from = now - pd.Timedelta(days=SPAN_DAYS[interval])
+    old = _hist.get(key)
+    if old is not None and not old.empty:
+        start = floor(old.index[-1] - pd.Timedelta(minutes=2 * tf_min))     # oxirgi 2 sham qayta olinadi (yangilanish)
+        new = _fetch_range(pair, interval, start, now)
+        df = pd.concat([old, new]) if not new.empty else old
+    else:
+        df = _fetch_range(pair, interval, floor(keep_from), now)
+    if df.empty:
+        return df
+    df = df.sort_index()
+    df = df[~df.index.duplicated(keep="last")]
+    df = df[df.index >= keep_from]
+    _hist[key] = df
+    return df
 
 
 # ---------------- Diagnostika (/diag) ----------------
@@ -294,6 +347,11 @@ def diag() -> str:
             L.append("Misol nomlar: " + ", ".join(names[:6]) + "  (kerak bo'lsa EXN_SYMBOL_SUFFIX qo'ying)")
     except ExnessError as e:
         L.append(f"⚠️ Instrumentlar: {e} {e.body[:150]}")
+    try:
+        lim = _api(f"/v1/configuration/accounts/{C.EXN_ACCOUNT_ID}/limits")
+        L.append("ℹ️ Limitlar: " + json.dumps(lim)[:400])
+    except ExnessError as e:
+        L.append(f"⚠️ Limitlar: {e} {e.body[:150]}")
     for iv in ("15m", "1h", "1d"):
         try:
             df = candles("EURUSD", iv)
