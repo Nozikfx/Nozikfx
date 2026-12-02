@@ -216,27 +216,28 @@ def parse_candles(resp) -> pd.DataFrame:
     return df[df["high"] > df["low"]]
 
 
+MAX_CANDLES = int(getattr(C, "EXN_MAX_CANDLES", 500))   # bitta so'rovdagi eng ko'p sham (REQUEST_INVALID_TIME_RANGE bo'lmasligi uchun)
+
+
 def candles(pair: str, interval: str, span_minutes: int | None = None) -> pd.DataFrame:
-    """Oxirgi SPAN_DAYS kunlik shamlarni oladi (javob cheklangan bo'lsa oldinga qarab sahifalaydi).
+    """Oxirgi SPAN_DAYS kunlik shamlarni oladi; oraliq MAX_CANDLES shamlik bo'laklarga bo'linadi.
     span_minutes berilsa — faqat shu oraliq (jonli grafik uchun, hosil bo'layotgan sham ham kiradi)."""
     tf_min = TF_MIN[interval]
-    now = pd.Timestamp.now(tz="UTC")
+    now = pd.Timestamp.now(tz="UTC").floor("min")            # kelajak vaqt YO'Q ("to" <= hozir)
     start = now - (pd.Timedelta(minutes=span_minutes) if span_minutes else pd.Timedelta(days=SPAN_DAYS[interval]))
-    end = now + pd.Timedelta(minutes=1)
+    start = start.floor(f"{tf_min}min") if tf_min < 1440 else start.floor("D")
+    chunk = pd.Timedelta(minutes=tf_min * MAX_CANDLES)
     out, cursor = [], start
-    for _ in range(8):
+    while cursor < now and len(out) < 12:
+        to = min(cursor + chunk, now)
         params = {"instrument": pair + C.EXN_SYMBOL_SUFFIX, "timeframe": TF[interval],
-                  "from": cursor.strftime("%Y-%m-%dT%H:%M:%SZ"), "to": end.strftime("%Y-%m-%dT%H:%M:%SZ")}
+                  "from": cursor.strftime("%Y-%m-%dT%H:%M:%SZ"), "to": to.strftime("%Y-%m-%dT%H:%M:%SZ")}
         if C.EXN_PRICE_TYPE:
             params["price_type"] = C.EXN_PRICE_TYPE
         part = parse_candles(_api(f"/v1/market-data/accounts/{C.EXN_ACCOUNT_ID}/candles", params))
-        if part.empty:
-            break
-        out.append(part)
-        last = part.index[-1]
-        if last >= end - pd.Timedelta(minutes=2 * tf_min) or last <= cursor:
-            break                                   # oxiriga yetdik
-        cursor = last + pd.Timedelta(minutes=tf_min)
+        if not part.empty:
+            out.append(part)
+        cursor = to
     if not out:
         return pd.DataFrame()
     df = pd.concat(out).sort_index()

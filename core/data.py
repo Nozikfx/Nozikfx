@@ -36,6 +36,11 @@ def source_name() -> str:
     return " → ".join(names) + (" → yfinance (zaxira)" if C.OANDA_FALLBACK else "")
 
 
+def _bucket(ts: float, interval: str) -> int:
+    """Kesh kaliti: sham davri raqami (yangi sham yopilgach LAG soniyadan keyin almashadi)."""
+    return int((ts - LAG) // STEP.get(interval, 900))
+
+
 _cache = {}
 _lock = threading.Lock()
 _key_locks = {}
@@ -100,7 +105,7 @@ def _download(pair: str, interval: str) -> pd.DataFrame:
             if e.status in (401, 403):
                 log.error("Exness %s: kalit/ruxsat xatosi (%s)", e.status, (e.body or "")[:160])
             else:
-                log.warning("Exness %s %s: %s %s", pair, interval, e, (e.body or "")[:120])
+                log.warning("Exness %s %s: %s %s", pair, interval, e, (e.body or "")[:400])
         except Exception as e:
             STATS["exn_err"] += 1
             log.warning("Exness %s %s: %s", pair, interval, e)
