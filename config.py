@@ -16,8 +16,9 @@ EXN_DISCOVERY_BASE_URL = os.getenv("EXN_DISCOVERY_BASE_URL", "https://api.exness
 EXN_ACCESS_POINT = os.getenv("EXN_ACCESS_POINT", "").strip().rstrip("/")   # ixtiyoriy: Access Point ma'lum bo'lsa
 EXN_SYMBOL_SUFFIX = os.getenv("EXN_SYMBOL_SUFFIX", "")             # ba'zi hisoblarda EURUSDm kabi qo'shimcha
 EXN_PRICE_TYPE = os.getenv("EXN_PRICE_TYPE", "")                   # bo'sh = yuborilmaydi; "both"/"bid"/"ask"
-EXN_MAX_RPM = int(os.getenv("EXN_MAX_RPM", "40"))   # daqiqasiga maksimal so'rov (429 bo'lsa 25-30 ga tushiring)
-EXN_MIN_INTERVAL = float(os.getenv("EXN_MIN_INTERVAL", "1.0"))    # so'rovlar orasidagi minimal pauza (soniya)
+EXN_MAX_RPM = int(os.getenv("EXN_MAX_RPM", "100"))   # daqiqasiga maksimal so'rov
+EXN_MIN_INTERVAL = float(os.getenv("EXN_MIN_INTERVAL", "0.6"))    # candles limiti: 2 so'rov/soniya (/diag da ko'rindi) -> 0.6 s xavfsiz
+EXN_MAX_CANDLES = int(os.getenv("EXN_MAX_CANDLES", "1000"))      # Exness: bitta so'rovda maks 1000 sham
 ADMIN_IDS = {int(x) for x in os.getenv("ADMIN_IDS", "").replace(" ", "").split(",") if x.isdigit()}  # /diag uchun
 MIN_SCORE = int(os.getenv("MIN_SCORE", "65"))            # signal sifati chegarasi (0-100)
 

@@ -16,7 +16,7 @@ Faqat Major + Minor juftliklar (28 ta). AMD strategiyasi, rasmli signal kartochk
   * `EXN_ACCESS_POINT` = (ixtiyoriy) Access Point manzili ma'lum bo'lsa, discovery o'tkazib yuboriladi
   * `EXN_SYMBOL_SUFFIX` = (ixtiyoriy) hisobda nomlar `EURUSDm` kabi bo'lsa `m`
   * `ADMIN_IDS` = (ixtiyoriy) /diag ga ruxsat berilgan Telegram ID lar, vergul bilan
-  * `EXN_MAX_RPM` = (ixtiyoriy) daqiqasiga maksimal so'rov, standart 40 (429 chiqsa 25–30 qiling)
+  * `EXN_MAX_RPM` = (ixtiyoriy) daqiqasiga maksimal so'rov, standart 100; Exness limiti: candles 2 so'rov/soniya, bitta so'rovda 1000 sham
   * `CHANNEL_ID` = (ixtiyoriy) kanal, masalan `@kanal_nomi` — bot kanalga admin bo'lishi kerak
   * `MIN_SCORE` = (ixtiyoriy) standart 65
   * `ENTRY_RETRACE` = (ixtiyoriy) 0.5 = limit kirish, 0 = bozor narxida (eski usul)
